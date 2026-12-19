@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>雪道通 JP — 日本冬季道路封閉提醒 (iPhone 18 Pro Max)</title>
+
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+
+    :root {
+      --bg-outer: #050811;
+      --bg-app: #0B1221;
+      --bg-card: rgba(19, 30, 52, 0.88);
+      --border-subtle: rgba(148, 163, 184, 0.16);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at 20% 10%, #132240 0%, #050811 65%);
+      color: #F1F5F9;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Clean borderless iPhone 18 Pro Max (440 x 956 CSS px) web layout */
+    .stage-wrapper {
+      min-height: 100dvh;
+      display: flex;
+      justify-content: center;
+      background: var(--bg-outer);
+    }
+
+    .device-shell {
+      width: 100%;
+      max-width: 440px;
+      height: 100dvh;
+      max-height: 956px;
+      background: var(--bg-app);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .app-header {
+      padding-top: calc(12px + var(--safe-top));
+    }
+
+    .bottom-nav {
+      padding-bottom: calc(10px + var(--safe-bottom));
+    }
+
+    @media (max-width: 520px) {
+      .device-shell {
+        max-width: 100%;
+        max-height: none;
+      }
+    }
+
+    .app-scroll {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+    }
+
+    .glass-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      backdrop-filter: blur(12px);
+    }
+
+    /* Leaflet dark-friendly tweaks */
+    #winter-map {
+      width: 100%;
+      height: 360px;
+      z-index: 1;
+      background: #0F172A;
+    }
+
+    .leaflet-popup-content-wrapper {
+      background: #0F172A;
+      color: #F8FAFC;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 14px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.55);
+    }
+
+    .leaflet-popup-tip {
+      background: #0F172A;
+    }
+
+    .leaflet-control-attribution {
+      font-size: 9px !important;
+      background: rgba(15, 23, 42, 0.78) !important;
+      color: #94A3B8 !important;
+    }
+    .leaflet-control-attribution a {
+      color: #38BDF8 !important;
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.8); opacity: 0.9; }
+      70% { transform: scale(2.2); opacity: 0; }
+      100% { transform: scale(2.2); opacity: 0; }
+    }
+
+    .gps-pulse {
+      position: relative;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #38BDF8;
+      border: 2.5px solid #FFFFFF;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.9);
+    }
+
+    .gps-pulse::after {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      border: 2px solid #38BDF8;
+      animation: pulseRing 1.8s infinite ease-out;
+    }
+
+    .toast-banner {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      z-index: 999;
+      transform: translateY(-16px);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.25s ease;
+    }
+
+    .toast-banner.show {
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-wrapper">
+    <div id="deviceShell" class="device-shell">
+
+      <!-- In-App Toast Notification -->
+      <div id="toastBanner" class="toast-banner rounded-2xl bg-slate-900/95 border border-sky-500/40 px-3.5 py-2.5 shadow-2xl flex items-center gap-2.5">
+        <i data-lucide="info" class="w-4 h-4 text-sky-400 shrink-0"></i>
+        <p id="toastMessage" class="text-xs text-slate-100 leading-snug"></p>
+      </div>
+
+      <!-- App Header -->
+      <header class="app-header px-4 pt-3 pb-2.5 bg-slate-950/80 border-b border-slate-800/80 shrink-0">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center shadow-lg shadow-sky-500/20 shrink-0">
+              <i data-lucide="snowflake" class="w-5 h-5 text-white"></i>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <h1 class="text-base font-bold tracking-tight text-white truncate">雪道通 JP 冬季路況</h1>
+                <span id="jstClock" class="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-800 text-sky-300 tabular-nums shrink-0">--:-- JST</span>
+              </div>
+              <p id="syncStatusText" class="text-[11px] text-slate-400 truncate">正在連線日本氣象與路況...</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="headerGpsBtn" type="button" title="連線 GPS 定位" class="h-9 px-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-sky-300 flex items-center gap-1 transition active:scale-95">
+              <i data-lucide="locate-fixed" class="w-3.5 h-3.5"></i>
+              <span id="headerGpsLabel">GPS</span>
+            </button>
+            <button id="headerRefreshBtn" type="button" title="同步日本即時路況" class="w-9 h-9 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center transition active:scale-95">
+              <i id="refreshIcon" data-lucide="refresh-cw" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Live GPS & Alert Summary Strip -->
+        <div class="mt-2.5 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 text-[11px]">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span id="gpsStatusDot" class="w-2 h-2 rounded-full bg-slate-500 shrink-0"></span>
+            <span id="gpsSummaryText" class="text-slate-300 truncate">尚未開啟 GPS（點擊定位）</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="px-1.5 py-0.5 rounded-md bg-rose-500/20 text-rose-300 font-semibold" id="closedCountBadge">1 封閉</span>
+            <span class="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 font-semibold" id="chainCountBadge">2 管制</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Scrollable Content -->
+      <main class="app-scroll px-3.5 py-3 space-y-3">
+        <!-- TAB 1: MAP -->
+        <section id="tab-map" class="tab-panel space-y-3">
+          <div class="glass-card rounded-2xl overflow-hidden shadow-lg">
+            <div class="px-3.5 py-2.5 border-b border-slate-800/80 flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <i data-lucide="map" class="w-4 h-4 text-sky-400"></i>
+                <span class="text-xs font-semibold text-slate-100">日本冬季封閉與管制地圖</span>
+              </div>
+              <div class="flex items-center gap-1.5 text-[10px]">
+                <span class="inline-flex items-center gap-1 text-rose-300"><span class="w-2 h-2 rounded-full bg-rose-500"></span>封閉</span>
+                <span class="inline-flex items-center gap-1 text-amber-300"><span class="w-2 h-2 rounded-full bg-amber-500"></span>雪鍊</span>
+                <span class="inline-flex items-center gap-1 text-sky-300"><span class="w-2 h-2 rounded-full bg-sky-400"></span>積雪</span>
+              </div>
+            </div>
+
+            <div class="relative">
+              <div id="winter-map"></div>
+              <div class="absolute bottom-3 right-3 z-[400] flex flex-col gap-1.5">
+                <button id="mapCenterGpsBtn" type="button" class="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-sky-400 flex items-center justify-center shadow-lg transition active:scale-95" title="移動到目前 GPS">
+                  <i data-lucide="crosshair" class="w-4 h-4"></i>
+                </button>
+                <button id="mapFitAllBtn" type="button" class="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 flex items-center justify-center shadow-lg transition active:scale-95" title="顯示全部監測路段">
+                  <i data-lucide="scan" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- GPS Quick Bar -->
+            <div class="p-3 bg-slate-950/60 border-t border-slate-800/80 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-medium text-slate-300">GPS 即時追蹤與測試點</span>
+                <button id="toggleWatchGpsBtn" type="button" class="text-[11px] px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 font-medium transition">
+                  開啟持續追蹤
+                </button>
+              </div>
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" data-sim-gps="nagano" class="sim-gps-btn py-1.5 px-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-[11px] text-slate-200 font-medium transition">
+                  模擬：長野站
+                </button>
+                <button type="button" data-sim-gps="yuzawa" class="sim-gps-btn py-1.5 px-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-[11px] text-slate-200 font-medium transition">
+                  模擬：越後湯澤
+                </button>
+                <button type="button" data-sim-gps="shiga" class="sim-gps-btn py-1.5 px-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-[11px] text-slate-200 font-medium transition">
+                  模擬：志賀高原
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Nearest Alert Quick Card -->
+          <div id="nearestHazardCard" class="glass-card rounded-2xl p-3.5 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                <i data-lucide="radar" class="w-4 h-4 text-amber-400"></i>
+                重點冬季封閉警示
+              </span>
+              <button type="button" id="goRouteFromMapBtn" class="text-[11px] font-semibold text-sky-400 hover:text-sky-300 flex items-center gap-0.5">
+                規劃避開路線 <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            <div id="nearestHazardBody" class="text-xs text-slate-300 leading-relaxed">
+              國道292號「志賀草津高原路線」冬季全面封閉至黃金週前，前往志賀高原請由長野／信州中野方向上山。
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: ALERTS -->
+        <section id="tab-alerts" class="tab-panel hidden space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-bold text-white">日本冬季道路封閉與管制速報</h2>
+            <span id="weatherSourceTag" class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">Open-Meteo 即時氣象</span>
+          </div>
+
+          <!-- Filter Pills -->
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <button type="button" data-filter="all" class="alert-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-sky-500 text-slate-950 shrink-0 transition">全部路段</button>
+            <button type="button" data-filter="closed" class="alert-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">冬季封閉</button>
+            <button type="button" data-filter="chain" class="alert-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">雪鍊/冬胎管制</button>
+            <button type="button" data-filter="caution" class="alert-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition">積雪結冰注意</button>
+          </div>
+
+          <!-- Dynamic Corridor Cards Container -->
+          <div id="alertsListContainer" class="space-y-2.5"></div>
+        </section>
+
+        <!-- TAB 3: ROUTE PLANNER -->
+        <section id="tab-route" class="tab-panel hidden space-y-3">
+          <div class="glass-card rounded-2xl p-3.5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold text-white flex items-center gap-1.5">
+                <i data-lucide="navigation" class="w-4 h-4 text-sky-400"></i>
+                冬季路線規劃與封閉檢查
+              </h2>
+              <span class="text-[10px] text-slate-400">完成後可一鍵開啟 Google Maps</span>
+            </div>
+
+            <!-- Quick Presets -->
+            <div class="space-y-1.5">
+              <p class="text-[11px] text-slate-400 font-medium">常用冬季自駕路線快選：</p>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button type="button" data-preset="nagano-shiga" class="route-preset-btn text-left px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700/90 border border-slate-700/80 text-[11px] transition">
+                  <div class="font-semibold text-slate-100">長野站 → 志賀高原</div>
+                  <div class="text-[10px] text-slate-400">國道292號・燒額山</div>
+                </button>
+                <button type="button" data-preset="tokyo-yuzawa" class="route-preset-btn text-left px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700/90 border border-slate-700/80 text-[11px] transition">
+                  <div class="font-semibold text-slate-100">東京站 → 越後湯澤</div>
+                  <div class="text-[10px] text-slate-400">關越道 E17・關越隧道</div>
+                </button>
+                <button type="button" data-preset="shiga-kusatsu" class="route-preset-btn text-left px-2.5 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-950/70 border border-rose-500/30 text-[11px] transition">
+                  <div class="font-semibold text-rose-200">志賀高原 → 草津溫泉</div>
+                  <div class="text-[10px] text-rose-300/80">測試冬季封閉警示</div>
+                </button>
+                <button type="button" data-preset="nagano-hakuba" class="route-preset-btn text-left px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700/90 border border-slate-700/80 text-[11px] transition">
+                  <div class="font-semibold text-slate-100">長野站 → 白馬村</div>
+                  <div class="text-[10px] text-slate-400">縣道31號・奧運道路</div>
+                </button>
+              </div>
+            </div>
+
+            <!-- Origin & Destination Inputs -->
+            <div class="space-y-2.5 pt-1">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label for="originSelect" class="text-[11px] font-semibold text-slate-300">出發地 (Origin)</label>
+                  <button id="useGpsOriginBtn" type="button" class="text-[11px] text-sky-400 hover:text-sky-300 font-medium flex items-center gap-1">
+                    <i data-lucide="locate" class="w-3 h-3"></i>套用目前 GPS
+                  </button>
+                </div>
+                <select id="originSelect" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-sky-400">
+                  <option value="nagano">長野站 (Nagano Station)</option>
+                  <option value="yuzawa">越後湯澤站 (Echigo-Yuzawa)</option>
+                  <option value="tokyo">東京站 (Tokyo Station)</option>
+                  <option value="shiga">志賀高原・燒額山 (Shiga Kogen)</option>
+                  <option value="hakuba">白馬村 (Hakuba)</option>
+                  <option value="karuizawa">輕井澤站 (Karuizawa)</option>
+                  <option value="kusatsu">草津溫泉 (Kusatsu Onsen)</option>
+                  <option value="gps">目前 GPS 座標位置</option>
+                  <option value="custom">手動輸入日本地名或地址...</option>
+                </select>
+                <input id="originCustomInput" type="text" placeholder="例如：長野縣信州中野 IC 或飯店名稱" class="hidden mt-1.5 w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+              </div>
+
+              <div class="flex justify-center -my-1">
+                <button id="swapRouteBtn" type="button" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-400 flex items-center justify-center transition active:scale-90" title="對調起訖點">
+                  <i data-lucide="arrow-up-down" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+
+              <div>
+                <label for="destSelect" class="block text-[11px] font-semibold text-slate-300 mb-1">目的地 (Destination)</label>
+                <select id="destSelect" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-sky-400">
+                  <option value="shiga" selected>志賀高原・燒額山 (Shiga Kogen)</option>
+                  <option value="yuzawa">越後湯澤站 (Echigo-Yuzawa)</option>
+                  <option value="hakuba">白馬村 (Hakuba)</option>
+                  <option value="kusatsu">草津溫泉 (Kusatsu Onsen)</option>
+                  <option value="karuizawa">輕井澤站 (Karuizawa)</option>
+                  <option value="nagano">長野站 (Nagano Station)</option>
+                  <option value="tokyo">東京站 (Tokyo Station)</option>
+                  <option value="custom">手動輸入日本地名或地址...</option>
+                </select>
+                <input id="destCustomInput" type="text" placeholder="例如：志賀高原王子大飯店、野澤溫泉" class="hidden mt-1.5 w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+              </div>
+
+              <div>
+                <label for="waypointInput" class="block text-[11px] font-semibold text-slate-300 mb-1">中途經由點（選填）</label>
+                <input id="waypointInput" type="text" placeholder="例如：地獄谷野猿公苑、信州中野 IC" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+              </div>
+
+              <!-- Vehicle & Route Options -->
+              <div class="grid grid-cols-2 gap-2 pt-0.5">
+                <div>
+                  <label for="vehicleSelect" class="block text-[11px] font-semibold text-slate-300 mb-1">車輛雪地裝備</label>
+                  <select id="vehicleSelect" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-400">
+                    <option value="4wd_studless">4WD + 雪胎 (Studless)</option>
+                    <option value="2wd_studless">2WD + 雪胎 + 備用雪鍊</option>
+                    <option value="summer">一般夏季胎（無雪胎）</option>
+                  </select>
+                </div>
+                <div class="flex flex-col justify-end">
+                  <label class="flex items-center justify-between gap-2 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 cursor-pointer">
+                    <span class="text-xs text-slate-200">避開收費站</span>
+                    <input id="avoidTollsCheckbox" type="checkbox" class="w-4 h-4 accent-sky-500 rounded" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <button id="planRouteBtn" type="button" class="w-full py-3 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-sky-500/25 flex items-center justify-center gap-2 transition active:scale-[0.98]">
+              <i data-lucide="route" class="w-4 h-4"></i>
+              規劃路線並檢查冬季封閉風險
+            </button>
+          </div>
+
+          <!-- Route Analysis Result & Google Maps App Launch -->
+          <div id="routeResultCard" class="hidden glass-card rounded-2xl p-4 space-y-3 border-sky-500/35">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="text-[11px] text-sky-400 font-semibold">路線分析完成</div>
+                <h3 id="routeResultTitle" class="text-sm font-bold text-white mt-0.5">長野站 → 志賀高原</h3>
+              </div>
+              <span id="routeRiskBadge" class="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0"></span>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-2">
+                <div class="text-[10px] text-slate-400">直線參考距離</div>
+                <div id="routeDistVal" class="text-xs font-bold text-white mt-0.5">-- km</div>
+              </div>
+              <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-2">
+                <div class="text-[10px] text-slate-400">目的地即時氣溫</div>
+                <div id="routeDestTemp" class="text-xs font-bold text-sky-300 mt-0.5">-- °C</div>
+              </div>
+              <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-2">
+                <div class="text-[10px] text-slate-400">即時降雪量</div>
+                <div id="routeDestSnow" class="text-xs font-bold text-cyan-300 mt-0.5">-- cm/h</div>
+              </div>
+            </div>
+
+            <div id="routeWarningsList" class="space-y-1.5"></div>
+
+            <!-- Google Maps App Handoff Buttons -->
+            <div class="pt-1 space-y-2">
+              <a id="openGoogleMapsUniversal" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer" class="w-full py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 transition active:scale-[0.98]">
+                <i data-lucide="map-pin" class="w-4 h-4"></i>
+                開啟 Google Maps App 導航
+              </a>
+
+              <div class="grid grid-cols-2 gap-2">
+                <a id="openGoogleMapsIosScheme" href="comgooglemaps://" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="smartphone" class="w-3.5 h-3.5 text-sky-400"></i>
+                  iOS App 直連
+                </a>
+                <button id="copyMapsLinkBtn" type="button" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="copy" class="w-3.5 h-3.5 text-sky-400"></i>
+                  複製導航連結
+                </button>
+              </div>
+              <button id="showRouteOnMapBtn" type="button" class="w-full py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-xs font-semibold text-sky-300 flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="map" class="w-3.5 h-3.5"></i>
+                在地圖上檢視此路線與封閉點
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: OFFICIAL JAPAN TRAFFIC SOURCES -->
+        <section id="tab-sources" class="tab-panel hidden space-y-3">
+          <div class="glass-card rounded-2xl p-3.5 space-y-2.5">
+            <h2 class="text-sm font-bold text-white flex items-center gap-1.5">
+              <i data-lucide="radio" class="w-4 h-4 text-emerald-400"></i>
+              日本當地官方即時路況連線
+            </h2>
+            <p class="text-[11px] text-slate-400 leading-relaxed">
+              出發前建議雙重確認日本官方道路情報系統（每 5 分鐘更新通行止め與雪鍊管制）：
+            </p>
+
+            <div class="space-y-2">
+              <a href="https://www.jartic.or.jp/" target="_blank" rel="noopener noreferrer" class="flex items-center justify-between p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 transition">
+                <div class="min-w-0 pr-2">
+                  <div class="text-xs font-bold text-white">JARTIC 日本道路交通情報中心</div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">全日本高速與一般國道即時封閉・每 5 分鐘更新</div>
+                </div>
+                <i data-lucide="external-link" class="w-4 h-4 text-sky-400 shrink-0"></i>
+              </a>
+
+              <a href="https://www.drivetraffic.jp/" target="_blank" rel="noopener noreferrer" class="flex items-center justify-between p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 transition">
+                <div class="min-w-0 pr-2">
+                  <div class="text-xs font-bold text-white">NEXCO DraTra 高速道路即時路況</div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">關越道・上信越道雪道即時影像、雪胎規制查詢</div>
+                </div>
+                <i data-lucide="external-link" class="w-4 h-4 text-sky-400 shrink-0"></i>
+              </a>
+
+              <a href="https://www.road-info-prvs.mlit.go.jp/" target="_blank" rel="noopener noreferrer" class="flex items-center justify-between p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 transition">
+                <div class="min-w-0 pr-2">
+                  <div class="text-xs font-bold text-white">國土交通省 MLIT 道路情報提供系統</div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">國道冬季封閉、路面凍結與除雪狀態</div>
+                </div>
+                <i data-lucide="external-link" class="w-4 h-4 text-sky-400 shrink-0"></i>
+              </a>
+
+              <a href="https://www.c-nexco.co.jp/zh-CHT/jam/" target="_blank" rel="noopener noreferrer" class="flex items-center justify-between p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 transition">
+                <div class="min-w-0 pr-2">
+                  <div class="text-xs font-bold text-white">NEXCO 中日本（繁體中文路況）</div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">中央道・長野道冬季通行管制與雪地駕駛指南</div>
+                </div>
+                <i data-lucide="external-link" class="w-4 h-4 text-sky-400 shrink-0"></i>
+              </a>
+            </div>
+          </div>
+
+          <!-- Winter Safety Checklist -->
+          <div class="glass-card rounded-2xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-white flex items-center gap-1.5">
+                <i data-lucide="shield-alert" class="w-4 h-4 text-amber-400"></i>
+                雪地出發前檢查清單
+              </h3>
+              <span id="checklistProgress" class="text-[11px] font-semibold text-sky-400">0/4</span>
+            </div>
+            <div id="checklistContainer" class="space-y-1.5 text-xs"></div>
+          </div>
+
+          <!-- Japan Emergency Contacts -->
+          <div class="glass-card rounded-2xl p-3.5 space-y-2">
+            <h3 class="text-xs font-bold text-white flex items-center gap-1.5">
+              <i data-lucide="phone-call" class="w-4 h-4 text-rose-400"></i>
+              日本冬季道路緊急聯絡電話
+            </h3>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <a href="tel:#9910" class="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-center hover:bg-rose-500/25 transition">
+                <div class="font-bold text-rose-200">#9910</div>
+                <div class="text-[10px] text-rose-300/80">高速道路緊急專線</div>
+              </a>
+              <a href="tel:#8139" class="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-center hover:bg-amber-500/25 transition">
+                <div class="font-bold text-amber-200">#8139</div>
+                <div class="text-[10px] text-amber-300/80">JAF 日本道路救援</div>
+              </a>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom iOS-Style Tab Bar -->
+      <nav class="bottom-nav shrink-0 bg-slate-950/95 border-t border-slate-800/90 px-2 pt-2 pb-3">
+        <div class="grid grid-cols-4 gap-1">
+          <button type="button" data-tab="map" class="nav-tab-btn flex flex-col items-center justify-center py-1 rounded-xl text-sky-400 transition">
+            <i data-lucide="map" class="w-5 h-5"></i>
+            <span class="text-[10px] font-semibold mt-0.5">即時地圖</span>
+          </button>
+          <button type="button" data-tab="alerts" class="nav-tab-btn flex flex-col items-center justify-center py-1 rounded-xl text-slate-400 hover:text-slate-200 transition">
+            <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+            <span class="text-[10px] font-medium mt-0.5">封閉速報</span>
+          </button>
+          <button type="button" data-tab="route" class="nav-tab-btn flex flex-col items-center justify-center py-1 rounded-xl text-slate-400 hover:text-slate-200 transition">
+            <i data-lucide="navigation" class="w-5 h-5"></i>
+            <span class="text-[10px] font-medium mt-0.5">路線規劃</span>
+          </button>
+          <button type="button" data-tab="sources" class="nav-tab-btn flex flex-col items-center justify-center py-1 rounded-xl text-slate-400 hover:text-slate-200 transition">
+            <i data-lucide="radio" class="w-5 h-5"></i>
+            <span class="text-[10px] font-medium mt-0.5">官方路況</span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. VERIFIED GROUNDED DATA (Japan Locations & Winter Corridors)
+    // =========================================================================
+    const LOCATIONS = {
+      nagano: { name: '長野站 (Nagano Station)', lat: 36.64312, lng: 138.18852, query: '長野駅' },
+      shiga: { name: '志賀高原・燒額山 (Shiga Kogen)', lat: 36.737028, lng: 138.513165, query: '志賀高原 焼額山スキー場' },
+      yuzawa: { name: '越後湯澤站 (Echigo-Yuzawa)', lat: 36.93612, lng: 138.80987, query: '越後湯沢駅' },
+      tokyo: { name: '東京站 (Tokyo Station)', lat: 35.6814, lng: 139.7661, query: '東京駅' },
+      hakuba: { name: '白馬村 (Hakuba Village)', lat: 36.6982, lng: 137.8619, query: '白馬村 長野県' },
+      karuizawa: { name: '輕井澤站 (Karuizawa Station)', lat: 36.3389, lng: 138.6344, query: '軽井沢駅' },
+      kusatsu: { name: '草津溫泉 (Kusatsu Onsen)', lat: 36.6167, lng: 138.5961, query: '草津温泉 群馬県' }
+    };
+
+    const CORRIDORS = [
+      {
+        id: 'r292_shiga_kusatsu',
+        roadCode: '國道 292 號',
+        name: '志賀草津高原路線（志賀高原 ↔ 草津溫泉）',
+        region: '長野・群馬縣界',
+        status: 'closed',
+        statusLabel: '冬季全面封閉',
+        reason: '冬季積雪與雪崩高風險，每年 11 月中旬至隔年黃金週前全面禁止通行。',
+        advice: '無法由草津直接跨越至志賀高原，必須繞行上信越道經信州中野 IC 上山。',
+        lat: 36.6768,
+        lng: 138.5546,
+        line: [[36.737028, 138.513165], [36.6167, 138.5961]],
+        officialUrl: 'https://www.jartic.or.jp/'
+      },
+      {
+        id: 'e17_kanetsu',
+        roadCode: '關越道 E17',
+        name: '關越隧道區間（水上 IC ～ 湯澤 IC）',
+        region: '群馬・新潟縣界',
+        status: 'chain',
+        statusLabel: '冬胎 / 雪鍊管制重點',
+        reason: '約 11 公里長隧道兩端氣候劇變，新潟湯澤側常突發強降雪，NEXCO 頻繁實施冬胎／雪鍊規制。',
+        advice: '進入隧道前務必確認已換裝雪胎（Studless），必要時依指示於水上／土樽 PA 裝設雪鍊。',
+        lat: 36.8230,
+        lng: 138.9074,
+        line: [[36.7802, 138.9389], [36.8657, 138.8759]],
+        officialUrl: 'https://www.drivetraffic.jp/'
+      },
+      {
+        id: 'e18_shinano',
+        roadCode: '上信越道 E18',
+        name: '信濃町 IC 週邊豪雪區段',
+        region: '長野縣北部',
+        status: 'chain',
+        statusLabel: '豪雪冬胎管制',
+        reason: '日本著名豪雪地帶（1月平均降雪量逾 240 cm），易遇除雪車編隊作業與能見度驟降。',
+        advice: '保持車距 100 公尺以上，切勿超車除雪車隊；遇大雪預警請先查 NEXCO DraTra。',
+        lat: 36.810,
+        lng: 138.182,
+        line: [[36.64312, 138.18852], [36.810, 138.182]],
+        officialUrl: 'https://www.drivetraffic.jp/'
+      },
+      {
+        id: 'r292_shiga_climb',
+        roadCode: '國道 292 號',
+        name: '志賀高原上山段（中野 ～ 燒額山）',
+        region: '長野縣山之內町',
+        status: 'caution',
+        statusLabel: '陡坡積雪結冰',
+        reason: '連續髮夾彎與海拔爬升至 1,500～2,000 公尺，清晨與夜間極易出現黑冰路面。',
+        advice: '強烈建議 4WD 搭配雪胎，下山善用低速檔引擎煞車，避免連續踩煞車打滑。',
+        lat: 36.737028,
+        lng: 138.513165,
+        line: [[36.64312, 138.18852], [36.737028, 138.513165]],
+        officialUrl: 'https://www.road-info-prvs.mlit.go.jp/'
+      },
+      {
+        id: 'r31_hakuba',
+        roadCode: '縣道 31 號',
+        name: '長野 ↔ 白馬（奧運道路）',
+        region: '長野縣白馬村',
+        status: 'caution',
+        statusLabel: '山區降雪注意',
+        reason: '山谷隧道出入口溫差大，午後融雪入夜後易結冰形成壓雪滑面。',
+        advice: '建議白天通行，注意橋面與隧道口減速。',
+        lat: 36.6982,
+        lng: 137.8619,
+        line: [[36.64312, 138.18852], [36.6982, 137.8619]],
+        officialUrl: 'https://www.road-info-prvs.mlit.go.jp/'
+      },
+      {
+        id: 'r146_karuizawa_kusatsu',
+        roadCode: '國道 146 號',
+        name: '輕井澤 ↔ 草津溫泉山區道路',
+        region: '長野・群馬高原',
+        status: 'caution',
+        statusLabel: '高海拔低溫結冰',
+        reason: '海拔超過 1,200 公尺，冬季日均低溫可達 -7°C 以下，彎道易出現暗冰。',
+        advice: '務必配備雪胎，避免夜間無路燈路段高速行駛。',
+        lat: 36.4778,
+        lng: 138.6152,
+        line: [[36.3389, 138.6344], [36.6167, 138.5961]],
+        officialUrl: 'https://www.jartic.or.jp/'
+      }
+    ];
+
+    const CHECKLIST_ITEMS = [
+      { id: 'tires', text: '已確認租車配備雪胎（スタッドレスタイヤ）與 4WD' },
+      { id: 'scraper', text: '車內備有除雪刷、冰鏟與防凍雨刷精' },
+      { id: 'fuel', text: '進入山區前油量保持在 1/2 以上（防大雪受困暖氣用油）' },
+      { id: 'offline', text: '已下載離線地圖並確認 JARTIC / DraTra 最新封閉資訊' }
+    ];
+
+    // =========================================================================
+    // 2. APPLICATION STATE
+    // =========================================================================
+    const state = {
+      activeTab: 'map',
+      frameMode: 'iphone',
+      alertFilter: 'all',
+      gps: {
+        active: false,
+        watching: false,
+        watchId: null,
+        lat: null,
+        lng: null,
+        accuracy: null,
+        label: '尚未定位',
+        simulated: false
+      },
+      weather: {},
+      weatherSyncStatus: 'loading',
+      lastSyncedJST: null,
+      checklist: {},
+      routePlan: null
+    };
+
+    try {
+      const savedChecklist = localStorage.getItem('jp_winter_checklist');
+      if (savedChecklist) state.checklist = JSON.parse(savedChecklist);
+    } catch (e) {
+      // Safe fallback in restricted storage
+    }
+
+    // Leaflet references
+    let map = null;
+    let corridorLayerGroup = null;
+    let gpsMarker = null;
+    let routeLayer = null;
+    let toastTimer = null;
+
+    // =========================================================================
+    // 3. UTILITIES
+    // =========================================================================
+    function showToast(msg) {
+      const banner = document.getElementById('toastBanner');
+      const textEl = document.getElementById('toastMessage');
+      textEl.textContent = msg;
+      banner.classList.add('show');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        banner.classList.remove('show');
+      }, 3200);
+    }
+
+    function haversineKm(lat1, lng1, lat2, lng2) {
+      const R = 6371;
+      const toRad = (d) => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function formatJstTime(dateObj) {
+      try {
+        return new Intl.DateTimeFormat('zh-TW', {
+          timeZone: 'Asia/Tokyo',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false
+        }).format(dateObj);
+      } catch (e) {
+        return '--:--';
+      }
+    }
+
+    function decodeWeatherCode(code) {
+      if (code === undefined || code === null) return '資料待機';
+      if ([71, 73, 75, 77, 85, 86].includes(code)) return '降雪中';
+      if ([56, 57, 66, 67].includes(code)) return '凍雨結冰';
+      if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return '降雨濕滑';
+      if ([45, 48].includes(code)) return '濃霧低能見度';
+      if ([0, 1].includes(code)) return '晴朗';
+      return '多雲陰天';
+    }
+
+    function statusColorHex(status) {
+      if (status === 'closed') return '#F43F5E';
+      if (status === 'chain') return '#F59E0B';
+      return '#38BDF8';
+    }
+
+    // =========================================================================
+    // 4. CLOCK & LIVE OPEN-METEO JAPAN WEATHER SYNC
+    // =========================================================================
+    function startJstClock() {
+      const update = () => {
+        const el = document.getElementById('jstClock');
+        if (el) el.textContent = formatJstTime(new Date()) + ' JST';
+      };
+      update();
+      setInterval(update, 15000);
+    }
+
+    async function syncJapanLiveWeather(manual = false) {
+      const refreshIcon = document.getElementById('refreshIcon');
+      const syncText = document.getElementById('syncStatusText');
+
+      if (refreshIcon) refreshIcon.classList.add('animate-spin');
+      if (syncText) syncText.textContent = '正在同步日本當地即時氣象與路況...';
+
+      const lats = CORRIDORS.map((c) => c.lat).join(',');
+      const lngs = CORRIDORS.map((c) => c.lng).join(',');
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&current=temperature_2m,snowfall,wind_speed_10m,weather_code&timezone=Asia%2FTokyo`;
+
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : [data];
+
+        CORRIDORS.forEach((c, idx) => {
+          const item = list[idx];
+          if (item && item.current) {
+            state.weather[c.id] = {
+              temp: item.current.temperature_2m,
+              snowfall: item.current.snowfall,
+              wind: item.current.wind_speed_10m,
+              code: item.current.weather_code,
+              label: decodeWeatherCode(item.current.weather_code)
+            };
+          }
+        });
+
+        state.weatherSyncStatus = 'live';
+        state.lastSyncedJST = formatJstTime(new Date());
+        if (syncText) syncText.textContent = `已連線日本即時氣象 · ${state.lastSyncedJST} JST 更新`;
+
+        if (manual) showToast('已成功同步日本最新冬季氣象與路面結冰風險！');
+      } catch (err) {
+        state.weatherSyncStatus = 'fallback';
+        if (syncText) syncText.textContent = '離線模式 · 顯示最新已登錄冬季封閉資料';
+        if (manual) showToast('目前無法連上即時氣象伺服器，已切換為備援資料並提供官方路況直連。');
+      } finally {
+        if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+        renderAlertsList();
+        renderMapCorridors();
+        updateNearestHazardCard();
+      }
+    }
+
+    // =========================================================================
+    // 5. LEAFLET MAP (ARCGIS KEYLESS TILES)
+    // =========================================================================
+    function initMap() {
+      map = L.map('winter-map', {
+        zoomControl: false,
+        attributionControl: true
+      }).setView([36.68, 138.45], 9);
+
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 18,
+        attribution: 'Tiles &copy; Esri &mdash; Esri Japan, METI'
+      }).addTo(map);
+
+      corridorLayerGroup = L.layerGroup().addTo(map);
+      renderMapCorridors();
+    }
+
+    function renderMapCorridors() {
+      if (!map || !corridorLayerGroup) return;
+      corridorLayerGroup.clearLayers();
+
+      CORRIDORS.forEach((c) => {
+        const color = statusColorHex(c.status);
+        const w = state.weather[c.id];
+        const weatherLine = w
+          ? `<div style="margin-top:4px;font-size:11px;color:#38BDF8;">即時氣象：${w.label} · ${w.temp}°C · 降雪 ${w.snowfall} cm/h</div>`
+          : '';
+
+        L.polyline(c.line, {
+          color: color,
+          weight: c.status === 'closed' ? 6 : 4,
+          opacity: 0.85,
+          dashArray: c.status === 'closed' ? '8, 8' : null
+        }).addTo(corridorLayerGroup);
+
+        const iconHtml = `
+          <div style="
+            width: 26px; height: 26px; border-radius: 999px;
+            background: ${color}; border: 2.5px solid #FFFFFF;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+            display: flex; align-items: center; justify-content: center;
+            color: #0F172A; font-weight: 800; font-size: 11px;
+          ">${c.status === 'closed' ? '✕' : c.status === 'chain' ? '!' : '❄'}</div>
+        `;
+
+        const marker = L.marker([c.lat, c.lng], {
+          icon: L.divIcon({
+            html: iconHtml,
+            className: '',
+            iconSize: [26, 26],
+            iconAnchor: [13, 13]
+          })
+        }).addTo(corridorLayerGroup);
+
+        marker.bindPopup(`
+          <div style="min-width:190px;font-family:Inter,sans-serif;">
+            <div style="font-size:10px;font-weight:700;color:${color};">${c.roadCode} · ${c.statusLabel}</div>
+            <div style="font-size:13px;font-weight:700;margin-top:2px;">${c.name}</div>
+            <div style="font-size:11px;color:#CBD5E1;margin-top:4px;line-height:1.4;">${c.reason}</div>
+            ${weatherLine}
+          </div>
+        `);
+      });
+    }
+
+    function updateGpsMarkerOnMap() {
+      if (!map || !state.gps.active) return;
+      const latlng = [state.gps.lat, state.gps.lng];
+      if (!gpsMarker) {
+        gpsMarker = L.marker(latlng, {
+          icon: L.divIcon({
+            html: '<div class="gps-pulse"></div>',
+            className: '',
+            iconSize: [14, 14],
+            iconAnchor: [7, 7]
+          })
+        }).addTo(map);
+      } else {
+        gpsMarker.setLatLng(latlng);
+      }
+      gpsMarker.bindPopup(
+        `<div style="font-size:12px;"><strong>${state.gps.label}</strong><br/>${state.gps.lat.toFixed(4)}, ${state.gps.lng.toFixed(4)}</div>`
+      );
+    }
+
+    // =========================================================================
+    // 6. GPS CONNECTION (REAL GEOLOCATION + SIMULATOR FALLBACK)
+    // =========================================================================
+    function applyGpsPosition(lat, lng, accuracy, label, simulated = false) {
+      state.gps.active = true;
+      state.gps.lat = lat;
+      state.gps.lng = lng;
+      state.gps.accuracy = accuracy;
+      state.gps.label = label;
+      state.gps.simulated = simulated;
+
+      const dot = document.getElementById('gpsStatusDot');
+      const summary = document.getElementById('gpsSummaryText');
+      const headerLabel = document.getElementById('headerGpsLabel');
+
+      dot.className = simulated
+        ? 'w-2 h-2 rounded-full bg-amber-400 shrink-0'
+        : 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+
+      const accText = accuracy ? ` (±${Math.round(accuracy)}m)` : '';
+      summary.textContent = `${label} · ${lat.toFixed(4)}, ${lng.toFixed(4)}${accText}`;
+      headerLabel.textContent = simulated ? '模擬中' : '已定位';
+
+      updateGpsMarkerOnMap();
+      updateNearestHazardCard();
+      renderAlertsList();
+    }
+
+    function requestSingleGps() {
+      if (!navigator.geolocation) {
+        showToast('此瀏覽器不支援 GPS 定位，請使用下方「日本測試點」模擬定位。');
+        return;
+      }
+      showToast('正在請求 GPS 衛星定位...');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+          const inJapan = latitude >= 24 && latitude <= 46 && longitude >= 122 && longitude <= 146;
+          const label = inJapan ? '日本 GPS 定位' : '目前 GPS（日本境外）';
+          applyGpsPosition(latitude, longitude, accuracy, label, false);
+          if (map && inJapan) {
+            map.setView([latitude, longitude], 11);
+          }
+          showToast(
+            inJapan
+              ? 'GPS 定位成功！已自動計算與日本冬季封閉路段距離。'
+              : '已取得目前 GPS 座標！若要預演日本當地警訊，可點選「模擬：長野站」。'
+          );
+        },
+        () => {
+          showToast('無法取得瀏覽器 GPS 權限，您可以改點下方「模擬：長野站」測試定位功能。');
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      );
+    }
+
+    function toggleWatchGps() {
+      const btn = document.getElementById('toggleWatchGpsBtn');
+      if (state.gps.watching) {
+        if (state.gps.watchId !== null && navigator.geolocation) {
+          navigator.geolocation.clearWatch(state.gps.watchId);
+        }
+        state.gps.watching = false;
+        state.gps.watchId = null;
+        btn.textContent = '開啟持續追蹤';
+        btn.className = 'text-[11px] px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 font-medium transition';
+        showToast('已停止背景 GPS 連續追蹤。');
+        return;
+      }
+
+      if (!navigator.geolocation) {
+        showToast('此裝置瀏覽器不支援連續 GPS 追蹤。');
+        return;
+      }
+
+      state.gps.watching = true;
+      btn.textContent = '追蹤中（點此停止）';
+      btn.className = 'text-[11px] px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-semibold transition';
+      showToast('已啟動 GPS 連續追蹤模式。');
+
+      state.gps.watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+          applyGpsPosition(latitude, longitude, accuracy, 'GPS 即時追蹤', false);
+        },
+        () => {
+          state.gps.watching = false;
+          btn.textContent = '開啟持續追蹤';
+          showToast('GPS 權限被拒絕，無法持續追蹤。');
+        },
+        { enableHighAccuracy: true, maximumAge: 3000 }
+      );
+    }
+
+    function updateNearestHazardCard() {
+      const bodyEl = document.getElementById('nearestHazardBody');
+      if (!bodyEl) return;
+
+      if (!state.gps.active) {
+        const r292W = state.weather['r292_shiga_kusatsu'];
+        const wStr = r292W ? `（目前即時氣溫 ${r292W.temp}°C，${r292W.label}）` : '';
+        bodyEl.innerHTML = `<strong>國道 292 號 志賀草津高原路線</strong> 冬季全面封閉至黃金週前${wStr}。點選上方 <strong>GPS</strong> 或模擬定位可自動偵測最近封閉路段距離。`;
+        return;
+      }
+
+      let nearest = null;
+      let minKm = Infinity;
+      CORRIDORS.forEach((c) => {
+        const d = haversineKm(state.gps.lat, state.gps.lng, c.lat, c.lng);
+        if (d < minKm) {
+          minKm = d;
+          nearest = c;
+        }
+      });
+
+      if (nearest) {
+        const w = state.weather[nearest.id];
+        const wNote = w ? ` · 即時 ${w.temp}°C / 降雪 ${w.snowfall} cm/h` : '';
+        bodyEl.innerHTML = `距離目前定位最近監測點：<strong>${nearest.roadCode} ${nearest.name}</strong>（約 <strong>${minKm.toFixed(1)} km</strong>，狀態：<span class="text-amber-300 font-semibold">${nearest.statusLabel}</span>${wNote}）。`;
+      }
+    }
+
+    // =========================================================================
+    // 7. ALERTS LIST RENDERING
+    // =========================================================================
+    function renderAlertsList() {
+      const container = document.getElementById('alertsListContainer');
+      if (!container) return;
+
+      const closedCount = CORRIDORS.filter((c) => c.status === 'closed').length;
+      const chainCount = CORRIDORS.filter((c) => c.status === 'chain').length;
+      document.getElementById('closedCountBadge').textContent = `${closedCount} 封閉`;
+      document.getElementById('chainCountBadge').textContent = `${chainCount} 管制`;
+
+      const filtered = CORRIDORS.filter((c) => state.alertFilter === 'all' || c.status === state.alertFilter);
+
+      container.innerHTML = filtered
+        .map((c) => {
+          const w = state.weather[c.id];
+          const badgeClass =
+            c.status === 'closed'
+              ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+              : c.status === 'chain'
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+              : 'bg-sky-500/20 text-sky-300 border-sky-500/40';
+
+          const distBadge = state.gps.active
+            ? `<span class="text-[10px] text-slate-400">距定位 ${haversineKm(state.gps.lat, state.gps.lng, c.lat, c.lng).toFixed(1)} km</span>`
+            : `<span class="text-[10px] text-slate-400">${c.region}</span>`;
+
+          const weatherStrip = w
+            ? `<div class="flex items-center gap-3 px-2.5 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-200">
+                 <span>🌡️ ${w.temp}°C</span>
+                 <span>❄️ ${w.snowfall} cm/h</span>
+                 <span>💨 ${w.wind} km/h</span>
+                 <span class="ml-auto text-sky-300 font-medium">${w.label}</span>
+               </div>`
+            : `<div class="text-[11px] text-slate-500">氣象同步中...</div>`;
+
+          return `
+            <article class="glass-card rounded-2xl p-3.5 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-[11px] font-bold text-sky-400">${c.roadCode}</span>
+                    <span class="text-slate-600">·</span>
+                    ${distBadge}
+                  </div>
+                  <h3 class="text-xs font-bold text-white mt-0.5">${c.name}</h3>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${badgeClass}">
+                  ${c.statusLabel}
+                </span>
+              </div>
+              <p class="text-[11px] text-slate-300 leading-relaxed">${c.reason}</p>
+              ${weatherStrip}
+              <div class="flex items-center justify-between pt-1">
+                <button type="button" data-focus-corridor="${c.id}" class="focus-corridor-btn text-[11px] font-semibold text-sky-400 hover:text-sky-300 flex items-center gap-1">
+                  在地圖查看位置
+                </button>
+                <a href="${c.officialUrl}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-medium text-slate-300 hover:text-white underline decoration-slate-600">
+                  查日本官方即時圖
+                </a>
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      container.querySelectorAll('.focus-corridor-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-focus-corridor');
+          const c = CORRIDORS.find((x) => x.id === id);
+          if (c) {
+            switchTab('map');
+            setTimeout(() => {
+              if (map) map.setView([c.lat, c.lng], 11);
+            }, 120);
+          }
+        });
+      });
+    }
+
+    // =========================================================================
+    // 8. ROUTE PLANNER & GOOGLE MAPS APP HANDOFF
+    // =========================================================================
+    function resolveEndpoint(selectEl, customEl) {
+      const val = selectEl.value;
+      if (val === 'gps') {
+        if (state.gps.active) {
+          return {
+            key: 'gps',
+            name: state.gps.label,
+            lat: state.gps.lat,
+            lng: state.gps.lng,
+            mapsParam: `${state.gps.lat.toFixed(6)},${state.gps.lng.toFixed(6)}`
+          };
+        }
+        return null;
+      }
+      if (val === 'custom') {
+        const txt = customEl.value.trim();
+        if (!txt) return null;
+        return {
+          key: 'custom',
+          name: txt,
+          lat: null,
+          lng: null,
+          mapsParam: txt
+        };
+      }
+      const loc = LOCATIONS[val];
+      return {
+        key: val,
+        name: loc.name,
+        lat: loc.lat,
+        lng: loc.lng,
+        mapsParam: loc.query
+      };
+    }
+
+    function planAndAnalyzeRoute() {
+      const originSelect = document.getElementById('originSelect');
+      const destSelect = document.getElementById('destSelect');
+      const originCustom = document.getElementById('originCustomInput');
+      const destCustom = document.getElementById('destCustomInput');
+      const waypointVal = document.getElementById('waypointInput').value.trim();
+      const vehicleVal = document.getElementById('vehicleSelect').value;
+      const avoidTolls = document.getElementById('avoidTollsCheckbox').checked;
+
+      const origin = resolveEndpoint(originSelect, originCustom);
+      const dest = resolveEndpoint(destSelect, destCustom);
+
+      if (!origin) {
+        showToast(
+          originSelect.value === 'gps'
+            ? '請先點擊上方 GPS 定位按鈕，或選擇模擬定位點！'
+            : '請輸入出發地名稱！'
+        );
+        return;
+      }
+      if (!dest) {
+        showToast('請輸入目的地名稱！');
+        return;
+      }
+
+      // Build official Google Maps Universal Link (auto-opens Google Maps App on iPhone)
+      const params = new URLSearchParams({
+        api: '1',
+        origin: origin.mapsParam,
+        destination: dest.mapsParam,
+        travelmode: 'driving',
+        dir_action: 'navigate'
+      });
+      if (waypointVal) params.set('waypoints', waypointVal);
+      if (avoidTolls) params.set('avoid', 'tolls');
+
+      const universalUrl = `https://www.google.com/maps/dir/?${params.toString()}`;
+      const iosSchemeUrl = `comgooglemaps://?saddr=${encodeURIComponent(origin.mapsParam)}&daddr=${encodeURIComponent(dest.mapsParam)}&directionsmode=driving`;
+
+      // Analyze winter hazards
+      const warnings = [];
+      let severity = 'normal';
+
+      const pair = [origin.key, dest.key];
+      if (pair.includes('shiga') && pair.includes('kusatsu')) {
+        severity = 'closed';
+        warnings.push({
+          level: 'closed',
+          text: '嚴重警告：國道 292 號「志賀草津高原路線」冬季全面封閉！請勿嘗試直接翻越白根山，開啟 Google Maps 後請確認已繞行上信越道。'
+        });
+      }
+      if (pair.includes('tokyo') && pair.includes('yuzawa')) {
+        if (severity !== 'closed') severity = 'chain';
+        warnings.push({
+          level: 'chain',
+          text: '關越道 E17 關越隧道（水上～湯澤）冬季常態實施雪胎／雪鍊管制，進入新潟側請放慢車速。'
+        });
+      }
+      if (pair.includes('shiga') || pair.includes('hakuba') || pair.includes('yuzawa') || pair.includes('kusatsu')) {
+        if (severity === 'normal') severity = 'caution';
+        warnings.push({
+          level: 'caution',
+          text: '路線涵蓋高海拔降雪山區，路面易結冰或壓雪，建議預留比平日多 30%～50% 車程時間。'
+        });
+      }
+      if (vehicleVal === 'summer') {
+        severity = 'closed';
+        warnings.push({
+          level: 'closed',
+          text: '裝備不足警示：您選擇了「一般夏季胎」，日本冬季積雪路段嚴禁未裝雪胎或雪鍊行駛（違規將受罰且極度危險）。'
+        });
+      } else if (vehicleVal === '2wd_studless' && pair.includes('shiga')) {
+        warnings.push({
+          level: 'chain',
+          text: '志賀高原上山坡度陡峭，2WD 車輛除雪胎外強烈建議隨車備妥雪鍊。'
+        });
+      }
+
+      if (warnings.length === 0) {
+        warnings.push({
+          level: 'normal',
+          text: '未偵測到主要冬季全面封閉點，出發前仍建議點擊 JARTIC 確認即時突發降雪管制。'
+        });
+      }
+
+      // Distance & Destination Live Weather
+      let distKm = null;
+      if (origin.lat && dest.lat) {
+        distKm = haversineKm(origin.lat, origin.lng, dest.lat, dest.lng);
+      }
+
+      const destWeatherMap = {
+        shiga: state.weather['r292_shiga_climb'],
+        yuzawa: state.weather['e17_kanetsu'],
+        hakuba: state.weather['r31_hakuba'],
+        kusatsu: state.weather['r146_karuizawa_kusatsu'],
+        karuizawa: state.weather['r146_karuizawa_kusatsu'],
+        nagano: state.weather['e18_shinano']
+      };
+      const dw = destWeatherMap[dest.key];
+
+      state.routePlan = {
+        origin,
+        dest,
+        universalUrl,
+        iosSchemeUrl,
+        severity,
+        warnings,
+        distKm
+      };
+
+      // Update Route Result Card UI
+      const card = document.getElementById('routeResultCard');
+      card.classList.remove('hidden');
+
+      document.getElementById('routeResultTitle').textContent = `${origin.name.split(' (')[0]} → ${dest.name.split(' (')[0]}`;
+      document.getElementById('routeDistVal').textContent = distKm !== null ? `${distKm.toFixed(1)} km` : '依 Maps 計算';
+      document.getElementById('routeDestTemp').textContent = dw ? `${dw.temp} °C` : '連線確認';
+      document.getElementById('routeDestSnow').textContent = dw ? `${dw.snowfall} cm/h` : '--';
+
+      const badge = document.getElementById('routeRiskBadge');
+      if (severity === 'closed') {
+        badge.textContent = '封閉 / 高風險';
+        badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 bg-rose-500/20 text-rose-300 border border-rose-500/40';
+      } else if (severity === 'chain') {
+        badge.textContent = '雪鍊 / 冬胎管制';
+        badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      } else if (severity === 'caution') {
+        badge.textContent = '積雪結冰注意';
+        badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 bg-sky-500/20 text-sky-300 border border-sky-500/40';
+      } else {
+        badge.textContent = '路況正常';
+        badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+      }
+
+      const warningsList = document.getElementById('routeWarningsList');
+      warningsList.innerHTML = warnings
+        .map((w) => {
+          const boxCls =
+            w.level === 'closed'
+              ? 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+              : w.level === 'chain'
+              ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
+              : w.level === 'caution'
+              ? 'bg-sky-500/15 border-sky-500/35 text-sky-200'
+              : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200';
+          return `<div class="p-2.5 rounded-xl border text-[11px] leading-relaxed ${boxCls}">${w.text}</div>`;
+        })
+        .join('');
+
+      document.getElementById('openGoogleMapsUniversal').href = universalUrl;
+      document.getElementById('openGoogleMapsIosScheme').href = iosSchemeUrl;
+
+      // Draw route preview line on Leaflet map if both coords exist
+      if (map) {
+        if (routeLayer) map.removeLayer(routeLayer);
+        if (origin.lat && dest.lat) {
+          routeLayer = L.polyline(
+            [[origin.lat, origin.lng], [dest.lat, dest.lng]],
+            { color: '#10B981', weight: 5, opacity: 0.9 }
+          ).addTo(map);
+        }
+      }
+
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      showToast('路線規劃完成！可點擊綠色按鈕直接開啟 Google Maps App。');
+    }
+
+    // =========================================================================
+    // 9. CHECKLIST & TABS
+    // =========================================================================
+    function renderChecklist() {
+      const container = document.getElementById('checklistContainer');
+      const progress = document.getElementById('checklistProgress');
+      if (!container) return;
+
+      let doneCount = 0;
+      container.innerHTML = CHECKLIST_ITEMS.map((item) => {
+        const checked = !!state.checklist[item.id];
+        if (checked) doneCount++;
+        return `
+          <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700 transition">
+            <input type="checkbox" data-check-id="${item.id}" ${checked ? 'checked' : ''} class="mt-0.5 w-4 h-4 accent-emerald-500 rounded shrink-0" />
+            <span class="${checked ? 'line-through text-slate-500' : 'text-slate-200'} leading-snug">${item.text}</span>
+          </label>
+        `;
+      }).join('');
+
+      progress.textContent = `${doneCount}/${CHECKLIST_ITEMS.length}`;
+
+      container.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const id = cb.getAttribute('data-check-id');
+          state.checklist[id] = cb.checked;
+          try {
+            localStorage.setItem('jp_winter_checklist', JSON.stringify(state.checklist));
+          } catch (e) {}
+          renderChecklist();
+        });
+      });
+    }
+
+    function switchTab(tabName) {
+      state.activeTab = tabName;
+      document.querySelectorAll('.tab-panel').forEach((panel) => {
+        panel.classList.toggle('hidden', panel.id !== `tab-${tabName}`);
+      });
+      document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
+        const active = btn.getAttribute('data-tab') === tabName;
+        btn.classList.toggle('text-sky-400', active);
+        btn.classList.toggle('text-slate-400', !active);
+      });
+      if (tabName === 'map' && map) {
+        setTimeout(() => map.invalidateSize(), 80);
+      }
+    }
+
+    // =========================================================================
+    // 10. EVENT BINDINGS & INIT
+    // =========================================================================
+    function bindEvents() {
+      // Borderless 440x956 iPhone 18 Pro Max layout active
+
+      // Bottom Nav Tabs
+      document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+      });
+
+      // Header GPS & Refresh
+      document.getElementById('headerGpsBtn').addEventListener('click', requestSingleGps);
+      document.getElementById('headerRefreshBtn').addEventListener('click', () => syncJapanLiveWeather(true));
+
+      // Map Controls
+      document.getElementById('toggleWatchGpsBtn').addEventListener('click', toggleWatchGps);
+      document.getElementById('mapCenterGpsBtn').addEventListener('click', () => {
+        if (!state.gps.active) {
+          requestSingleGps();
+        } else if (map) {
+          map.setView([state.gps.lat, state.gps.lng], 12);
+        }
+      });
+      document.getElementById('mapFitAllBtn').addEventListener('click', () => {
+        if (map) map.setView([36.68, 138.45], 9);
+      });
+      document.getElementById('goRouteFromMapBtn').addEventListener('click', () => switchTab('route'));
+
+      // Simulated Japan GPS buttons
+      document.querySelectorAll('.sim-gps-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-sim-gps');
+          const loc = LOCATIONS[key];
+          if (loc) {
+            applyGpsPosition(loc.lat, loc.lng, 12, `模擬定位：${loc.name.split(' (')[0]}`, true);
+            if (map) map.setView([loc.lat, loc.lng], 11);
+            showToast(`已模擬定位至 ${loc.name.split(' (')[0]}，距離警示已同步更新。`);
+          }
+        });
+      });
+
+      // Alert Filters
+      document.querySelectorAll('.alert-filter-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.alertFilter = btn.getAttribute('data-filter');
+          document.querySelectorAll('.alert-filter-btn').forEach((b) => {
+            const active = b.getAttribute('data-filter') === state.alertFilter;
+            b.className = active
+              ? 'alert-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-sky-500 text-slate-950 shrink-0 transition'
+              : 'alert-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 shrink-0 transition';
+          });
+          renderAlertsList();
+        });
+      });
+
+      // Route Inputs
+      const originSelect = document.getElementById('originSelect');
+      const destSelect = document.getElementById('destSelect');
+      const originCustom = document.getElementById('originCustomInput');
+      const destCustom = document.getElementById('destCustomInput');
+
+      originSelect.addEventListener('change', () => {
+        originCustom.classList.toggle('hidden', originSelect.value !== 'custom');
+      });
+      destSelect.addEventListener('change', () => {
+        destCustom.classList.toggle('hidden', destSelect.value !== 'custom');
+      });
+
+      document.getElementById('useGpsOriginBtn').addEventListener('click', () => {
+        if (!state.gps.active) {
+          requestSingleGps();
+        }
+        originSelect.value = 'gps';
+        originCustom.classList.add('hidden');
+        showToast('出發地已切換為目前 GPS 座標位置。');
+      });
+
+      document.getElementById('swapRouteBtn').addEventListener('click', () => {
+        if (originSelect.value === 'gps') {
+          showToast('GPS 定位為起點時無法與終點直接對調。');
+          return;
+        }
+        const temp = originSelect.value;
+        originSelect.value = destSelect.value;
+        destSelect.value = temp;
+        originCustom.classList.toggle('hidden', originSelect.value !== 'custom');
+        destCustom.classList.toggle('hidden', destSelect.value !== 'custom');
+      });
+
+      // Route Presets
+      document.querySelectorAll('.route-preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = btn.getAttribute('data-preset');
+          const [o, d] = p.split('-');
+          originSelect.value = o;
+          destSelect.value = d;
+          originCustom.classList.add('hidden');
+          destCustom.classList.add('hidden');
+          planAndAnalyzeRoute();
+        });
+      });
+
+      document.getElementById('planRouteBtn').addEventListener('click', planAndAnalyzeRoute);
+
+      document.getElementById('copyMapsLinkBtn').addEventListener('click', () => {
+        if (!state.routePlan) return;
+        const url = state.routePlan.universalUrl;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(
+            () => showToast('已複製 Google Maps 導航連結！'),
+            () => fallbackCopy(url)
+          );
+        } else {
+          fallbackCopy(url);
+        }
+      });
+
+      document.getElementById('showRouteOnMapBtn').addEventListener('click', () => {
+        switchTab('map');
+        if (map && state.routePlan && state.routePlan.origin.lat && state.routePlan.dest.lat) {
+          setTimeout(() => {
+            map.fitBounds(
+              [
+                [state.routePlan.origin.lat, state.routePlan.origin.lng],
+                [state.routePlan.dest.lat, state.routePlan.dest.lng]
+              ],
+              { padding: [36, 36] }
+            );
+          }, 120);
+        }
+      });
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('已複製 Google Maps 導航連結！');
+      } catch (e) {
+        showToast('複製失敗，請長按導航按鈕複製網址。');
+      }
+      document.body.removeChild(ta);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+      startJstClock();
+      initMap();
+      renderAlertsList();
+      renderChecklist();
+      bindEvents();
+      syncJapanLiveWeather(false);
+    });
+  </script>
+</body>
+</html>
